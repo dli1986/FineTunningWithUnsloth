@@ -1,0 +1,67 @@
+
+================ 1. 模型卡 / tokenizer ================
+bos_token = None               id = None
+eos_token = '<|im_end|>'       id = 151645
+pad_token = '<|endoftext|>'    id = 151643
+pad == eos ? False
+chat_template 里自带 bos_token ? False
+
+================ 2. 一条原始 JSONL ================
+{"instruction": "How do I specify multiple item-IDs when working with a file reference?", "input": "Item list syntax: command file.reference item-ID \n command file.reference item-ID item-ID item-ID...\n command file.reference{*}\n\nThe item list specifies one or more item-IDs in the file defined by ...
+
+================ 3. 模板渲染结果（repr 可见每个换行） ================
+'<|im_start|>system\nAnswer ONLY from the context.<|im_end|>\n<|im_start|>user\nQuestion:\nHow do I specify multiple item-IDs when working with a file reference?\n\nContext:\nItem list syntax: command file.reference item-ID \n command file.reference item-ID item-ID item-ID...\n command file.reference{*}\n\nThe item list specifies one or more item-IDs in the file defined by the associated file reference. If a select list is not active, a null item-ID implies a new item for Update processor and all items for the other processors. Any command requiring a select list can obtain it from a previously selected list. To cause a processor to use the select list, the item list must be null. An item-ID with the same name as a language element in either the master dictionary or the dictionary of the file, must be enclosed in single quotation marks.<|im_end|>\n<|im_start|>assistant\nYou can specify multiple item-IDs in several ways:\n\n1. List them individually: `command file.reference item-ID item-ID item-ID...`\n2. Use asterisk for all items: `command file.reference{*}`\n3. For item-IDs that match language elements in dictionaries, enclose them in single quotation marks\n\nIf no item list is specified while a select list is inactive, it implies a new item for Update processor and all items for other processors. To use a previously selected list, leave the item list null.<|im_end|>\n'
+token 总数 281 = prompt 173 + answer 108；prompt 是 full 的前缀：True
+
+================ 4. mask：HF 内部就是 nanoGPT 的 x = ids[:-1], y = labels[1:] ================
+   t | x = input_ids[t]           | y = labels[t+1]            | 计入 loss
+ 167 | '.'                        | -100                       | no
+ 168 | '<|im_end|>'               | -100                       | no
+ 169 | '\n'                       | -100                       | no
+ 170 | '<|im_start|>'             | -100                       | no
+ 171 | 'assistant'                | -100                       | no
+ 172 | '\n'                       | 'You'                      | YES
+ 173 | 'You'                      | ' can'                     | YES
+ 174 | ' can'                     | ' specify'                 | YES
+ 175 | ' specify'                 | ' multiple'                | YES
+ 176 | ' multiple'                | ' item'                    | YES
+ 177 | ' item'                    | '-'                        | YES
+ 178 | '-'                        | 'IDs'                      | YES
+ 277 | ' null'                    | '.'                        | YES
+ 278 | '.'                        | '<|im_end|>'               | YES
+ 279 | '<|im_end|>'               | '\n'                       | YES
+计入 loss 的位置 108 / 280；eos 在 labels 里：True
+
+================ 5. 对照：原 preprocess_function 的写法 ================
+padding_side = left；pad == eos ? True
+   t | input_ids[t]（问题）       | labels[t+1]（答案）       
+ 495 | '<s>'                  | 'process'             
+ 496 | 'How'                  | 'ors'                 
+ 497 | 'do'                   | '.'                   
+ 498 | 'I'                    | 'To'                  
+ 499 | 'specify'              | 'use'                 
+ 500 | 'multiple'             | 'a'                   
+ 501 | 'item'                 | 'previously'          
+ 502 | '-'                    | 'selected'            
+输入是 pad（attention_mask=0）却要预测答案 token 的位置数 = 109
+labels 里 </s> 的个数 = 0
+
+================ 6. 训练前，同一条样本的分区 loss ================
+prompt 区 loss = 3.991（172 个位置）
+answer 区 loss = 1.401（108 个位置）<- 加了 mask 后只优化这一项
+不加 mask 的整体 loss = 2.992 <- Unsloth 那次 loss 曲线就是这种混合平均
+
+================ 7. 数据集与可训练参数 ================
+边界不一致被丢弃 0 条；长度 <= 320 可用 1974 条；train 120，eval 16
+trainable params: 8,798,208 || all params: 502,830,976 || trainable%: 1.7497
+
+================ 8. 训练 loss（每步，只含 answer 区） ================
+[1.364, 1.719, 1.743, 1.464, 1.718, 1.365, 1.215, 1.001, 1.079, 1.729, 1.681, 1.49, 1.73, 1.429, 1.27, 1.052, 1.253, 1.074, 1.243, 0.901, 1.25, 1.175, 1.443, 1.223, 1.466, 1.486, 1.456, 1.307, 1.087, 1.397]
+
+================ 9. 训练前后对比（eval 集同样 mask，所以是 answer-only loss） ================
+eval loss：1.620 -> 1.325
+参考答案： Use the .macro file command followed by the file reference:  .macro file file.reference  This tells the Output processor where to find your macro definitions. The specified file will contain macro items with item-IDs that begin with a perio
+[训练前] 生成 46 个 token，最后一个是 eos：True
+      To specify which file contains your macro definitions, you can use the following syntax:  ```plaintext .macro file file.reference ```  This command specifies that the macro definition should be located in the `file` file reference.<|im_end|
+[训练后] 生成 72 个 token，最后一个是 eos：True
+      Use the syntax .macro file file.reference to specify which file contains your macro definitions. For example, if you have a macro in 'my_macro', use '.macro my_macro my_macro' to define it as the output processor for this file. This allows 

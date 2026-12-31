@@ -17,6 +17,23 @@ D3 Documentation → Data Extraction → SFT Dataset → Fine-tuned Model
 PDF Manual → RAG Database → Context Retrieval → Enhanced Inference
 ```
 
+## ✅ Verified SFT Reference: `sft_mask_walkthrough.py`
+
+The correct single-turn SFT recipe, verified end to end on 2026-12-30 (measured output: `sft_demo_output.txt`).
+Treat it as the reference. The SFT cells in `FineTunningWithUnslothAndRAG.ipynb` predate it and have known pitfalls:
+Alpaca text on a ChatML model, loss over the whole sequence, `max_steps=60`, no refusal samples, 64-token sampled eval.
+
+Run it cell by cell (`# %%`) in VS Code. It uses Qwen2.5-0.5B-Instruct from the local HF cache; on Colab set `MODEL_ID` to `unsloth/Meta-Llama-3.1-8B-Instruct`.
+
+| Step | What it shows | Measured |
+|---|---|---|
+| 1. Model card | bos / eos / pad, does the template contain bos | eos `<\|im_end\|>`, pad `<\|endoftext\|>`, pad ≠ eos |
+| 2–3. JSONL → chat template → tokens | `add_special_tokens=False`; prompt is a prefix of full | 281 tokens = prompt 173 + answer 108 |
+| 4. Loss mask | `labels = [-100]*len(prompt) + full[len(prompt):]` (nanoGPT x/y plus -100) | 108 / 280 positions trained, eos included |
+| 5. Original LoRA recipe (CodeLlama-7b-Instruct) | input/output tokenized separately, pad == eos | 109 positions predict answer tokens from pad, 0 `</s>` |
+| 6. Why mask | per-region loss before training | prompt 3.991 / answer 1.401 / unmasked 2.992 |
+| 7–9. HF Trainer + LoRA | answer-only eval loss, generation stops at eos | eval loss 1.620 → 1.325 (30 steps) |
+
 ## 📊 Dataset Preparation
 
 ### SFT Dataset Creation
