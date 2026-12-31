@@ -50,6 +50,14 @@ print(json.dumps(rows[0], ensure_ascii=False)[:300], "...")
 
 
 # %% [3] 按模板渲染，再分词
+# 把整个 SFT 数据工程彻底简化成一个清晰的两段式解耦结构：
+# 1. 上游存储层（随你怎么顺手怎么存）：
+# JSONL 里的字段名没有任何强制规范——不管是 instruction / input / output、question / context / answer，还是多轮对话的 turns、带工具调用的 steps，怎么方便你洗数据、怎么方便你用脚本校验质量，就怎么设计 JSONL 结构。
+# 2. 下游适配层（唯一必须遵守的契约）：
+# 在送进模型前的映射函数（比如你的 to_msgs + encode）里，只需要做好两件事：
+#	• 角色归位：把属于规则设定的塞进 system，把属于外部输入的塞进 user（以及多轮里的 tool 返回），把需要模型模仿生成的塞进 assistant。
+#	• 算账分明（Loss Masking）：无论前面拼了多少轮上下文，最后组装 labels 时，只对 assistant 亲自生成的内容（含结尾停止符）保留真实 Token ID，其余所有角色和补齐位一律刷成 -100。
+# 只要守住这两条底线，上面任凭你换什么垂直领域、换什么基座模型，底层数据管道都不会再出错。
 def encode(msgs):
     full_text = tok.apply_chat_template(msgs, tokenize=False)
     prompt_text = tok.apply_chat_template(msgs[:-1], tokenize=False, add_generation_prompt=True)
